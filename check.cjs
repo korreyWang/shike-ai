@@ -28,3 +28,34 @@ setImmediate(async()=>{
  assert.equal(get('#context').hidden,true)
  console.log('Front-end preview, confirmation and mode switch passed')
 })
+setImmediate(async()=>{
+ let locate,denied
+ ctx.navigator={geolocation:{getCurrentPosition(ok,no){locate=ok;denied=no}}}
+ get('dialog').open=true
+ vm.runInContext("nearby('外卖关键词：鱼饭、豆腐\\n超市关键词：鸡蛋')",ctx)
+ assert.match(get('dialog').innerHTML,/鸡蛋/)
+ assert.equal(locate,undefined)
+ get('#locate').onclick()
+ denied()
+ assert.match(get('#pos').textContent,/手填/)
+ get('#locate').onclick()
+ locate({coords:{latitude:31.123456,longitude:120.123456,accuracy:45}})
+ assert.match(get('#maps').innerHTML,/31.123%2C120.123/)
+ assert.ok(!get('#maps').innerHTML.includes('123456'))
+ get('#area').value='南京 江浦'
+ get('#area').oninput()
+ assert.ok(!get('#maps').innerHTML.includes('location='))
+ get('#item').value='鱼饭'
+ get('#item').oninput()
+ const waiting=get('#lookup').onclick()
+ get('#area').value='上海'
+ get('#area').oninput()
+ await waiting
+ const data=JSON.parse(calls.find(([url,o])=>url.includes('ai/chat')&&JSON.parse(o.body).web)[1].body)
+ assert.equal(data.saveHistory,false)
+ assert.match(data.question,/南京 江浦/)
+ assert.doesNotMatch(data.question,/31.123|测试内容/)
+ assert.equal(get('#matches').textContent,'')
+ assert.equal(get('#matches').innerHTML,undefined)
+ console.log('Plan terms, permission denial, rounding, manual override, search privacy and stale result checks passed')
+})
