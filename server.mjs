@@ -94,15 +94,46 @@ async function ai(photo,b){
    '此请求没有联网检索或实时数据。赛程、比分、新闻、天气等时效问题需明确说明无法实时核实，提示查询官方来源，不要猜测或编造最新结果。'+
    '只收到当前问题，没有用户日记。用简洁纯文本回答，不要使用 Markdown 标记。'})
  }
- let reply
+ const payload={model,messages,max_tokens:900}
+ if(photo&&url.startsWith('https://api.deepseek.com/')&&model==='deepseek-flash'){
+  payload.thinking={type:'disabled'}
+  payload.response_format={type:'json_object'}
+ }
+ const seconds=photo?75:35
+ let result,status
  try{
-  const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(35000),
+  const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(seconds*1000),
    headers:{'content-type':'application/json',authorization:'Bearer '+key},
-   body:JSON.stringify({model,messages,max_tokens:900})})
-  if(!response.ok)throw Error()
-  reply=(await response.json()).choices[0].message.content
-  if(typeof reply!=='string'||!reply.trim())throw Error()
- }catch{fail(502,'模型服务未响应，请稍后重试或手填')}
+   body:JSON.stringify(payload)})
+  status=response.status
+  if(response.ok)result=await response.json()
+ }catch(e){
+  if(e.name==='TimeoutError')fail(504,'模型请求超过 '+seconds+' 秒，请稍后再试')
+  if(e instanceof SyntaxError)fail(502,'模型接口没有返回 JSON，请检查接口地址')
+  if(e.cause?.code==='ENOTFOUND')fail(502,'模型域名解析失败，请检查接口地址或网络')
+  fail(502,'无法连接模型接口，请检查网络、代理和接口地址')
+ }
+ if(status<200||status>=300){
+  const hints={
+   400:'请求格式或模型不匹配，请检查模型名和输入',
+   401:'认证失败，请核对 '+(photo?'VISION_API_KEY':'DEEPSEEK_API_KEY'),
+   402:'账户余额不足，请检查 API 余额',
+   403:'访问被拒绝，请检查模型权限',
+   404:'请核对接口地址与模型名',
+   413:'请求过大，请缩小图片',
+   422:'参数无效，请检查模型与请求格式',
+   429:'请求过于频繁，请稍后再试',
+   500:'服务内部错误，请稍后重试',
+   503:'服务繁忙，请稍后重试'
+  }
+  // Never forward upstream bodies: they may contain credentials or personal data.
+  fail(502,'模型接口 HTTP '+status+'：'+(hints[status]||'请求失败，请检查服务配置'))
+ }
+ const choice=result?.choices?.[0]
+ if(choice?.finish_reason==='length')fail(502,'模型输出达到长度限制，结果不完整')
+ if(choice?.finish_reason==='content_filter'||choice?.message?.refusal)fail(422,'模型拒绝了此次请求')
+ const reply=choice?.message?.content
+ if(typeof reply!=='string'||!reply.trim())fail(502,'模型返回空内容或格式不兼容，请检查模型配置')
  if(!photo)return {reply}
  try{
   const x=JSON.parse(reply.trim().replace(/^\x60{3}(json)?|\x60{3}$/gi,''))

@@ -14,6 +14,8 @@ test('Shike integration',async t=>{
   let s=''
   for await(const chunk of req)s+=chunk
   received=JSON.parse(s)
+  if(answer?.status){res.writeHead(answer.status);res.end('secret-test');return}
+  if(answer?.finish){res.end(JSON.stringify({choices:[{finish_reason:answer.finish,message:{content:''}}]}));return}
   res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(answer)}}]}))
  }).listen(0,'127.0.0.1')
  await once(mock,'listening')
@@ -114,6 +116,14 @@ test('Shike integration',async t=>{
   assert.equal(received.messages[0].content[1].image_url.url,image)
   answer={food:'test'}
   await call('ai/analyze-food',{image},422)
+  for(const status of [401,402,429,503]){
+   answer={status}
+   const {error}=await call('ai/analyze-food',{image},502)
+   assert.ok(error.includes('HTTP '+status))
+   assert.ok(!error.includes('secret-test'))
+  }
+  answer={finish:'length'}
+  assert.match((await call('ai/analyze-food',{image},502)).error,/长度限制/)
   assert.equal((await call(read)).rows.length,2)
  })
 })
