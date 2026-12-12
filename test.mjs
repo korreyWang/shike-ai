@@ -27,8 +27,19 @@ test('Shike integration',async t=>{
   // Intercept only chat in the child process. Keep the actual vision HTTP fixture.
   const stub=`globalThis.Date=class extends Date{constructor(...args){super(...(args.length?args:['2026-12-31T16:05:00Z']))}}
    const original=globalThis.fetch
-   globalThis.fetch=(url,options)=>url==='https://api.deepseek.com/chat/completions'
-    ?Response.json({choices:[{message:{content:options.body}}]}):original(url,options)`
+   globalThis.fetch=(url,options)=>{
+    if(url!=='https://api.deepseek.com/chat/completions')return original(url,options)
+    const body=JSON.parse(options.body),q=body.messages.at(-1).content
+    const message={content:options.body}
+    if(body.tools?.[0]?.type==='deepseek_web_search'&&body.thinking.type==='disabled'&&body.model==='deepseek-flash'&&q!=='skip'){
+     const site='https://example.org/news'
+     message.content='🍎消息'
+     message.server_tool_calls=[{calls:[{type:'deepseek_web_search',status:q==='fail'?'failed':'completed',
+      sources:[{url:site,title:'测试'},{url:'javascript:alert(1)'},{url:site}]}]}]
+     if(q==='cite')message.annotations=[{type:'url_citation',url_citation:{url:site,end_index:1}}]
+    }
+    return Response.json({choices:[{message}]})
+   }`
   const args=vision?['--import','data:text/javascript,'+encodeURIComponent(stub)]:[]
   server=spawn(process.execPath,[...args,'server.mjs'],{env:{...process.env,NODE_ENV:'test',PORT:'0',HOST:'127.0.0.1',INVITE_CODE:'',DATA_DIR:dir,DEEPSEEK_API_KEY:vision?'fixture':'',
    VISION_URL:'http://127.0.0.1:'+mock.address().port,VISION_MODEL:'test',VISION_API_KEY:vision?'fixture':''},stdio:['ignore','pipe','inherit']})
@@ -108,6 +119,21 @@ test('Shike integration',async t=>{
   assert.equal((await call('import',{rows})).count,1)
   assert.equal((await call('import',{rows})).count,0)
  })
+ await t.test('web citations, safe links, Unicode offsets and truthful failure states',async()=>{
+  await stop();await start(true)
+  const chat=(question,status=200)=>call('ai/chat',{question,web:true},status)
+  const data=await chat('cite')
+  assert.equal(data.reply,'🍎[1]消息')
+  assert.equal(data.web,'cited')
+  assert.deepEqual(data.sources,[{url:'https://example.org/news',title:'测试'}])
+  const uncited=await chat('uncited')
+  assert.equal(uncited.web,'results')
+  assert.equal(uncited.sources.length,1)
+  assert.match((await chat('skip',502)).error,/未执行/)
+  assert.match((await chat('fail',502)).error,/失败/)
+  assert.equal(JSON.parse((await call('ai/chat',{question:'plain'})).reply).tools,undefined)
+ })
+ await stop();await start(true)
  await t.test('vision protocol with local fixture only',async()=>{
   const image='data:image/jpeg;base64,'+Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(45),Buffer.from([255,217])]).toString('base64')
   await call('ai/analyze-food',{image:'abc'},400)

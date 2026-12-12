@@ -101,8 +101,10 @@ function settings(){
  ${btn('export','导出全部记录') } ${btn('import','导入此浏览器的 3.0 记录')}<p>仅导入同一网址下的旧饮食、饮水记录，跳过演示数据。</p>${btn('logout','退出登录','danger')}</article></div>`
 }
 function assistant(){
- return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2><p>${user.chat?'仅将输入的问题发送给 DeepSeek。':'未配置对话服务。'}</p>
- <textarea name="question" maxlength="2000" required aria-label="提问" placeholder="输入问题"></textarea><button class="primary" ${user.chat?'':'disabled'}>发送</button><div id="answer"></div></form>
+ return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2><p>${user.chat?'只发送本次问题，不发送饮食记录。':'未配置对话服务。'}</p>
+ <label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option><option value="web">联网搜索 · DeepSeek Flash</option></select></label>
+ <small>联网时，搜索结果会增加计费用量。请勿输入敏感信息。</small>
+ <textarea name="question" maxlength="2000" required aria-label="提问" placeholder="输入问题"></textarea><button class="primary" ${user.chat?'':'disabled'}>发送</button><div id="answer" aria-live="polite"></div></form>
  <article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org} ↗</small></a>`).join('')}</article></div>`
 }
 function render(){
@@ -213,8 +215,21 @@ document.addEventListener('submit',async e=>{
   if(form.id==='auth')await api('code' in b?'register':'login',b)
   if(form.id==='profile'){await api('profile',b,'PUT');toast('目标已保存')}
   if(form.id==='chat'){
-   const answer=$('#answer');answer.textContent='正在请求…'
-   try{answer.textContent=(await api('ai/chat',b)).reply}catch(err){answer.textContent=err.message}
+   const answer=$('#answer'),web=b.mode==='web'
+   answer.textContent=web?'正在请求联网搜索…':'正在请求…'
+   try{
+    const data=await api('ai/chat',{question:b.question,web})
+    if(web&&!data.web)throw Error('未收到联网状态，请确认已更新服务器')
+    answer.textContent=data.web?(data.web==='cited'?'已联网 · 参考来源见下方':'已联网 · 模型未标注引用，下列网页仅为搜索结果')+'\n\n'+data.reply:data.reply
+    for(const [i,source] of (data.sources||[]).entries()){
+     const url=new URL(source.url)
+     if(!['https:','http:'].includes(url.protocol))continue
+     const link=document.createElement('a')
+     link.href=url.href;link.target='_blank';link.rel='noopener noreferrer'
+     link.textContent='['+(i+1)+'] '+source.title+' · '+url.hostname+' ↗'
+     answer.append(link)
+    }
+   }catch(err){answer.textContent=err.message}
    return
   }
   if(form.id==='entry'){

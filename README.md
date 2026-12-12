@@ -49,3 +49,9 @@ node --env-file=.env server.mjs
 - 回滚时切回原提交 1401ada，保留数据库和原站点浏览器存储。3.0 无法读取 4.0 的 SQLite 新记录。
 
 详见 [测试报告](TEST_REPORT.md)。
+
+## 助手联网搜索
+
+在「助手 → 回答方式」切换到「联网搜索」，输入问题后发送。默认普通对话。联网使用已有 DEEPSEEK_API_KEY、deepseek-flash 与 deepseek_web_search，无须额外搜索密钥。仅发送本次问题和系统时间等提示，不发送日记。搜索结果参与模型 token 计费，请避免发送敏感信息。
+
+POST /api/ai/chat 的 JSON 字段 web 为布尔值 true 时启用搜索。模型决定是否调用。服务器仅在存在成功的搜索调用及可用来源时返回联网回答。web=cited 表示附有编号引用，web=results 表示仅提供搜索结果，不能视为逐项核实。没有执行、搜索失败或无可用网页时显示提示。联网超时 90 秒。
