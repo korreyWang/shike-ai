@@ -126,7 +126,7 @@ function settings(){
 function aiNotice(){
  if(guest)return '登录食刻账号后可使用 AI 体验额度。'
  if(!user.chat)return '站点尚未配置 DeepSeek，AI 暂不可用。'
- return '今日还可用 '+user.quota.left+' 次 · 每人每天 '+user.quota.personal+' 次，共享全站额度。北京时间零点重置。请求发出后计次，失败也可能计入。'
+ return '个人不限每日次数 · 全站今日剩余 '+user.quota.left+' / '+user.quota.total+' 次。北京时间零点重置。请求发出后计次，失败也可能计入。'
 }
 async function updateQuota(){
  const owner=user
