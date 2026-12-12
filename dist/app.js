@@ -138,10 +138,50 @@ async function updateQuota(){
   document.querySelectorAll('.quota').forEach(el=>el.textContent=aiNotice())
  }catch{}
 }
+let previewSeq=0,preview=null
+const defaultQuestion='帮我分析这段记录，结合我的目标，下一餐可以怎样搭配？'
+async function previewDiary(){
+ const form=$('#chat')
+ if(!form)return
+ const id=++previewSeq,active=form.elements.mode.value==='diary'
+ preview=null
+ $('#context').hidden=!active
+ $('#hint').hidden=active
+ $('#answer').textContent=''
+ const send=form.querySelector('button.primary')
+ send.textContent=active?'发送以上记录并分析':'发送'
+ send.disabled=active||!user.chat
+ const question=form.elements.question
+ if(!active){if(question.value===defaultQuestion)question.value='';return}
+ if(!question.value.trim())question.value=defaultQuestion
+ const end=$('#end').value,days=Number($('#span').value)
+ const info=$('#coverage'),text=$('#preview')
+ text.textContent=''
+ if(!end||!$('#end').validity.valid){info.textContent='请选择有效的结束日期';return}
+ info.textContent='正在读取你的记录…'
+ try{
+  const x=await api('diary-preview?end='+end+'&days='+days)
+  if(id!==previewSeq||!form.isConnected)return
+  const range=days===1?end:shift(end,-6)+' 至 '+end
+  info.textContent=range+' · '+x.meals+' 餐 · '+x.water+' 次饮水'
+  if(!x.meals&&!x.water){info.textContent=range+' 暂无记录，请切换日期或先记录一餐。';return}
+  text.textContent=x.summary
+  preview={end,days,version:x.version}
+  send.disabled=!user.chat
+ }catch(e){if(id===previewSeq)info.textContent=e.message}
+}
 function assistant(){
- return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2><p>${user.chat?'本次问题将发送给 DeepSeek，不附带饮食记录。':'可在右侧或下方查看健康阅读。'}</p>
- <p class="quota">${aiNotice()}</p>${guest?btn("logout","去登录"):""}<label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option><option value="web">联网搜索 · DeepSeek Flash</option></select></label>
- <small>联网时，搜索结果会增加计费用量。请勿输入敏感信息。</small>
+ return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2><p>${user.chat?'想结合饮食日记提问？选择「分析我的记录」。':'可在右侧或下方查看健康阅读。'}</p>
+ <p class="quota">${aiNotice()}</p>${guest?btn("logout","去登录"):""}<label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option>${user.chat?'<option value="diary">分析我的记录</option>':''}<option value="web">联网搜索 · DeepSeek Flash</option></select></label>
+ <small id="hint">普通对话和联网搜索只发送问题，不读取日记。</small>
+ <section id="context" hidden>
+ <div class="fields"><label>分析范围<select id="span"><option value="1">单日</option><option value="7">连续七天</option></select></label>
+ <label>截至日期<input type="date" id="end" min="2000-01-14" max="${today()}" value="${selected}"></label></div>
+ <p id="coverage" aria-live="polite"></p>
+ <details><summary>查看将发送的记录</summary><div id="preview"></div></details>
+ <p>仅在点击下方分析按钮时，将预览和问题发送给 DeepSeek。不会联网搜索，也不附带照片、备注、心情或花费。</p>
+ ${btn('refresh-diary','刷新预览','link')}
+ </section>
  <textarea name="question" maxlength="2000" required aria-label="提问" placeholder="输入问题"></textarea><button class="primary" ${user.chat?'':'disabled'}>发送</button><div id="answer" aria-live="polite"></div></form>
  <article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org} ↗</small></a>`).join('')}</article></div>`
 }
@@ -151,7 +191,7 @@ function render(){
  const dateBar=`<div class="dates">${btn('prev','‹','arrow')}<input type="date" aria-label="查看日期" id="date" min="2000-01-14" max="${today()}" value="${selected}">${selected<today()?btn('next','›','arrow')+btn('today','今天'):''}</div>`
  const actions=`<div class="actions">${btn('meal',ic('plus')+'记录一餐','primary')}${btn('photo',ic('camera')+'拍照识别')}${btn('water',ic('water')+'饮水')}</div>`
  const summary=`<article class="card"><h2>${view==='chart'?'饮食日报':'营养概览'} <small>已记 ${meal.length} 餐</small></h2><div class="metrics">${metrics(daily)}</div>
- <p>${!daily.length?'记录一餐或一杯水后，这里会显示当天的合计。':x.missing?'还有 '+x.missing+' 餐未填热量，当前仅合计已填数值。':x.sum!=null&&g?'已记热量'+(g>=x.sum?'距目标还差 ':'超出目标 ')+round(Math.abs(g-x.sum))+' kcal。':'横线表示没有数据。可在「我的」设置每日目标。'}</p></article>`
+ <p>${!daily.length?'记录一餐或一杯水后，这里会显示当天的合计。':x.missing?'还有 '+x.missing+' 餐未填热量，当前仅合计已填数值。':x.sum!=null&&g?'已记热量'+(g>=x.sum?'距目标还差 ':'超出目标 ')+round(Math.abs(g-x.sum))+' kcal。':'横线表示没有数据。可在「我的」设置每日目标。'}</p>${user.chat?btn('analyse:1',ic('spark')+'分析这一天')+' '+btn('analyse:7','分析近七天'):''}</article>`
  app.innerHTML=`<header>${brand}<nav>${Object.entries(nav).map(([k,v])=>btn(k,ic(k)+v,k===view?'on':'')).join('')}</nav></header>
  <main>${guest?'<div class="guest"><span>访客模式 · 记录仅保存在此浏览器</span><button data-act="logout">登录同步</button></div>':''}<div class="top"><h1>${view==='home'?(selected===today()?'今天':'当日')+'的饮食':nav[view]}</h1>${['home','book','chart'].includes(view)?dateBar:''}</div>
  ${view==='settings'?settings():view==='spark'?assistant():view==='chart'?summary+'<div class="grid">'+report()+'</div>':
@@ -202,6 +242,16 @@ async function action(id){
  if(key==='close'){dlg.close();return}
  if(key==='meal'||key==='water')return entry({kind:key,type:['早餐','午餐','晚餐'][new Date().getHours()<10?0:new Date().getHours()<16?1:2]})
  if(key==='edit')return entry(row)
+ if(key==='refresh-diary')return previewDiary()
+ if(key==='analyse'){
+  view='spark'
+  await load()
+  if(!$('#chat'))return
+  $('#chat').elements.mode.value='diary'
+  $('#span').value=arg
+  window.scrollTo(0,0)
+  return previewDiary()
+ }
  if(key==='delete'){
   if(!confirm('确定删除此记录？'))return
   await api('entry',row,'DELETE')
@@ -233,6 +283,7 @@ document.addEventListener('click',async e=>{
 })
 document.addEventListener('change',e=>{
  const el=e.target
+ if(el.name==='mode'||el.id==='span'||el.id==='end')previewDiary()
  if(el.id==='backup')restore(el).catch(error)
  if(el.id==='file')photo(el.files[0])
  if(el.id==='date'&&el.value&&el.validity.valid){selected=el.value;load().catch(error)}
@@ -249,9 +300,13 @@ document.addEventListener('submit',async e=>{
   if(form.id==='profile'){await api('profile',b,'PUT');toast('目标已保存')}
   if(form.id==='chat'){
    const answer=$('#answer'),web=b.mode==='web'
-   answer.textContent=web?'正在请求联网搜索…':'正在请求…'
+   const analyze=b.mode==='diary'
+   if(analyze&&(!preview||preview.end!==$('#end').value||preview.days!==Number($('#span').value))){await previewDiary();return}
+   const fields=form.querySelectorAll('select,input,textarea,[data-act="refresh-diary"]')
+   fields.forEach(el=>el.disabled=true)
+   answer.textContent=analyze?'正在分析所选记录…':web?'正在请求联网搜索…':'正在请求…'
    try{
-    const data=await api('ai/chat',{question:b.question,web})
+    const data=await api('ai/chat',{question:b.question,web,diary:analyze?{...preview,confirmed:true}:undefined})
     if(web&&!data.web)throw Error('未收到联网状态，请确认已更新服务器')
     answer.textContent=data.web?(data.web==='cited'?'已联网 · 参考来源见下方':'已联网 · 模型未标注引用，下列网页仅为搜索结果')+'\n\n'+data.reply:data.reply
     for(const [i,source] of (data.sources||[]).entries()){
@@ -262,7 +317,8 @@ document.addEventListener('submit',async e=>{
      link.textContent='['+(i+1)+'] '+source.title+' · '+url.hostname+' ↗'
      answer.append(link)
     }
-   }catch(err){answer.textContent=err.message}finally{await updateQuota()}
+    if(analyze)answer.scrollIntoView({block:'nearest'})
+   }catch(err){answer.textContent=err.message}finally{fields.forEach(el=>el.disabled=false);await updateQuota()}
    return
   }
   if(form.id==='entry'){

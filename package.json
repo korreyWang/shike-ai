@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs"
+    "test": "node test.mjs && node ai-test.mjs && node diary-test.mjs && node check.cjs"
   },
   "dependencies": {
     "pg": "^8.16.3"
