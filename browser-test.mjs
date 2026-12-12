@@ -6,7 +6,7 @@ import {join} from 'node:path'
 
 import {setTimeout as wait} from 'node:timers/promises'
 const dir=mkdtempSync(join(tmpdir(),'shike-ui-'))
-const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0',DATA_DIR:dir,HOST:'127.0.0.1',NODE_ENV:'test',VISION_API_KEY:'',DEEPSEEK_API_KEY:'',INVITE_CODE:''}})
+const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0',DATA_DIR:dir,HOST:'127.0.0.1',DATABASE_URL:'',NODE_ENV:'test',VISION_API_KEY:'',DEEPSEEK_API_KEY:'',INVITE_CODE:''}})
 const url='http://127.0.0.1:'+String((await once(server.stdout,'data'))[0]).trim().split(' ')[1]+'/'
 const edge=spawn(process.env.BROWSER_BIN||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--no-proxy-server','--disable-background-networking','--no-first-run','--remote-debugging-port=0','--user-data-dir='+join(dir,'profile'),'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']})
 const watchdog=setTimeout(()=>{edge.kill();server.kill();process.exit(2)},20000)
@@ -65,8 +65,7 @@ try{
  await form('auth',{name:'UItest',password:'test1234'})
  await check('!!document.querySelector(".metrics")')
  await fits()
- console.log('registered');await click('photo');await check('document.body.innerText.includes("尚未配置")')
- await click('meal');await fits()
+ console.log('registered'); await click('meal');await fits()
  await form('entry',{food:'<测试>',cal:410,protein:22})
  await check('document.querySelector(".row")?.innerText.includes("<测试>")')
  await click('water');await form('entry',{amount:300})

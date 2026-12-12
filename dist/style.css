@@ -92,3 +92,5 @@ a{display:block;color:var(--green);text-decoration:none}
  .fields input{padding:7px}
  .row{gap:6px}
 }
+
+.guest{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;background:#e7f1e3;padding:12px;border-radius:16px;margin-bottom:18px;font-size:14px}#auth button{width:100%;margin-top:9px}.welcome{margin-top:4vh}

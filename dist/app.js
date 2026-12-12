@@ -17,12 +17,35 @@ const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.g
 const today=()=>date(new Date())
 function shift(s,n){const d=new Date(s+'T12:00');d.setDate(d.getDate()+n);return date(d)}
 let displayed=today(),selected=today(),view='home',user,seq=0,timer
-const nav={home:'概览',book:'记录',chart:'报告',spark:'助手',settings:'我的'}
+const nav={home:'概览',book:'记录',chart:'报告',spark:'阅读',settings:'我的'}
 const units={cal:'热量',protein:'蛋白质',carbs:'碳水',fat:'脂肪',water:'饮水'}
 const unit=k=>k==='water'?'ml':k==='cal'?'kcal':'g'
 const round=x=>Math.round(x*100)/100
 function toast(t){clearTimeout(timer);$('#toast').textContent=t;timer=setTimeout(()=>$('#toast').textContent='',4200)}
+let guest=false
+function offline(path,b,method){
+ const key='shike-guest-v1'
+ const data=JSON.parse(localStorage.getItem(key)||'{"rows":[],"profile":{}}')
+ if(path.startsWith('data?')){
+  const q=new URLSearchParams(path.slice(5))
+  return {...data,name:'本机访客',rows:data.rows.filter(r=>r.date>=q.get('start')&&r.date<=q.get('end')).sort((a,b)=>b.date.localeCompare(a.date))}
+ }
+ let count=0
+ if(path==='profile')data.profile=b
+ else if(path==='entry'){
+  if(method==='POST')data.rows.push({...b,id:crypto.randomUUID(),rev:1})
+  else{
+   const i=data.rows.findIndex(x=>x.id===b.id&&x.rev===b.rev)
+   if(i<0)throw Error('数据有变化，请刷新重试')
+   if(method==='DELETE')data.rows.splice(i,1)
+   else data.rows[i]={...b,rev:b.rev+1}
+  }
+ }else throw Error('请先登录同步账号')
+ localStorage.setItem(key,JSON.stringify(data))
+ return {count}
+}
 async function api(path,b,method=b?'POST':'GET'){
+ if(guest)return offline(path,b,method)
  const res=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json','X-Shike':'4','X-Account':user?.uid||''},body:JSON.stringify(b)})
  const data=await res.json()
  if(!res.ok){
@@ -39,8 +62,8 @@ function login(register=false){
  <form id="auth" class="card"><h2>${register?'创建账号':'登录食刻'}</h2>
  <label>账号<input name="name" autocomplete="username" maxlength="32" required></label>
  <label>密码<input type="password" name="password" placeholder="至少 8 位" autocomplete="${register?'new':'current'}-password" minlength="8" maxlength="128" required></label>
- ${register?'<label>邀请码<input name="code" placeholder="开放注册时可留空"></label>':''}
- <button class="primary">${register?'注册并登录':'登录'}</button>${btn(register?'login':'register',register?'已有账号，去登录':'第一次使用？创建账号','link')}</form></main>`
+ <p>免费体验 · 云端数据库预计 2027 年 1 月 11 日到期，请在 1 月 10 日前导出记录。请勿填写敏感资料。</p>
+ <button class="primary">${register?'注册并登录':'登录'}</button>${btn(register?'login':'register',register?'已有账号，去登录':'第一次使用？创建账号','link')}${btn('guest','无需注册，使用本机模式')}</form></main>`
 }
 async function load(){
  const id=++seq
@@ -97,25 +120,21 @@ function settings(){
  return `<div class="grid"><form class="card" id="profile"><h2>每日目标</h2><p>按个人计划填写，留空则不做比较。</p>
  ${['cal','protein','water'].map(k=>field(k,units[k]+' · '+unit(k),user.profile[k],k==='protein'?1000:20000,1)).join('')}
  <button class="primary">保存目标</button></form>
- <article class="card"><h2>${esc(user.name)}</h2><p>当前账号的记录保存在服务器。导出文件含个人信息，请妥善保管。</p>
- ${btn('export','导出全部记录') } ${btn('import','导入此浏览器的 3.0 记录')}<p>仅导入同一网址下的旧饮食、饮水记录，跳过演示数据。</p>${btn('logout','退出登录','danger')}</article></div>`
+ <article class="card"><h2>${esc(user.name)}</h2><p>${guest?"访客记录只保存在此浏览器。请先导出，再登录导入。":"云端体验期至 2027 年 1 月 10 日，请在此前导出。"}导出文件含个人信息，请妥善保管。</p>
+ ${btn('export','导出全部记录') } ${guest?"":`<label>导入食刻记录<input id="backup" type="file" accept=".json,application/json"></label><p>选择原版「我的」导出的 JSON 文件。按记录编号去重，不覆盖已有记录或目标。</p><p>手机和电脑登录同一食刻账号，刷新即可查看最新记录。</p>`}${btn("logout",guest?"返回登录":"退出登录","danger")}</article></div>`
 }
 function assistant(){
- return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2><p>${user.chat?'只发送本次问题，不发送饮食记录。':'未配置对话服务。'}</p>
- <label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option><option value="web">联网搜索 · DeepSeek Flash</option></select></label>
- <small>联网时，搜索结果会增加计费用量。请勿输入敏感信息。</small>
- <textarea name="question" maxlength="2000" required aria-label="提问" placeholder="输入问题"></textarea><button class="primary" ${user.chat?'':'disabled'}>发送</button><div id="answer" aria-live="polite"></div></form>
- <article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org} ↗</small></a>`).join('')}</article></div>`
+ return `<article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org}</small></a>`).join('')}</article>`
 }
 function render(){
  const daily=user.rows.filter(r=>r.date===selected)
  const meal=daily.filter(r=>r.kind==='meal'),x=stats(daily,'cal'),g=user.profile.cal
  const dateBar=`<div class="dates">${btn('prev','‹','arrow')}<input type="date" aria-label="查看日期" id="date" min="2000-01-14" max="${today()}" value="${selected}">${selected<today()?btn('next','›','arrow')+btn('today','今天'):''}</div>`
- const actions=`<div class="actions">${btn('meal',ic('plus')+'记录一餐','primary')}${btn('photo',ic('camera')+'拍照识别') }${btn('water',ic('water')+'饮水')}</div>`
+ const actions=`<div class="actions">${btn('meal',ic('plus')+'记录一餐','primary')}${btn('water',ic('water')+'饮水')}</div>`
  const summary=`<article class="card"><h2>${view==='chart'?'饮食日报':'营养概览'} <small>已记 ${meal.length} 餐</small></h2><div class="metrics">${metrics(daily)}</div>
  <p>${!daily.length?'记录一餐或一杯水后，这里会显示当天的合计。':x.missing?'还有 '+x.missing+' 餐未填热量，当前仅合计已填数值。':x.sum!=null&&g?'已记热量'+(g>=x.sum?'距目标还差 ':'超出目标 ')+round(Math.abs(g-x.sum))+' kcal。':'横线表示没有数据。可在「我的」设置每日目标。'}</p></article>`
  app.innerHTML=`<header>${brand}<nav>${Object.entries(nav).map(([k,v])=>btn(k,ic(k)+v,k===view?'on':'')).join('')}</nav></header>
- <main><div class="top"><h1>${view==='home'?(selected===today()?'今天':'当日')+'的饮食':nav[view]}</h1>${['home','book','chart'].includes(view)?dateBar:''}</div>
+ <main>${guest?'<div class="guest"><span>访客模式 · 记录仅保存在此浏览器</span><button data-act="logout">登录同步</button></div>':''}<div class="top"><h1>${view==='home'?(selected===today()?'今天':'当日')+'的饮食':nav[view]}</h1>${['home','book','chart'].includes(view)?dateBar:''}</div>
  ${view==='settings'?settings():view==='spark'?assistant():view==='chart'?summary+'<div class="grid">'+report()+'</div>':
  `${actions}${view==='home'?summary:''}<div class="grid"><article class="card"><h2>饮食与饮水</h2>${historyList(daily)}</article>
  <article class="card feature"><small>过去 7 天</small><h2>饮食日报与周报</h2><p>已记录 ${user.rows.filter(r=>r.date>=shift(selected,-6)&&r.kind==='meal').length} 餐 · 对照目标，查看变化</p>${btn('chart','查看报告 '+ic('arrow'))}<hr><h3>按日期回看</h3>${[...new Set(user.rows.map(r=>r.date))].slice(0,14).map(d=>btn('day:'+d,d.slice(5))).join('')||'<p>近两周暂无记录</p>'}</article></div>`}</main>`
@@ -159,8 +178,9 @@ async function action(id){
  const [key,arg]=id.split(':')
  const row=user?.rows.find(r=>r.id===arg)
  if(key==='register'||key==='login')return login(key==='register')
+ if(key==='guest'){guest=true;return load()}
+ if(key==='logout'){if(!guest)await api('logout',{});guest=false;user=null;view='home';selected=today();seq++;login();return}
  if(key==='close'){dlg.close();return}
- if(key==='logout'){await api('logout',{});user=null;view='home';selected=today();seq++;login();return}
  if(key==='meal'||key==='water')return entry({kind:key,type:['早餐','午餐','晚餐'][new Date().getHours()<10?0:new Date().getHours()<16?1:2]})
  if(key==='edit')return entry(row)
  if(key==='delete'){
@@ -176,15 +196,6 @@ async function action(id){
   link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
   link.download='shike-'+today()+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
   return
- }
- if(key==='import'){
-  const old=JSON.parse(localStorage.getItem('shike-v21')||'{}')
-  const rows=['meal','water'].flatMap(kind=>(old[kind==='meal'?'meals':'water']||[]).filter(r=>!r.demo).map(r=>({...r,kind})))
-  if(!rows.length)return toast('没有找到可导入的旧记录')
-  if(!confirm('将 '+rows.length+' 条旧记录上传到账号 '+user.name+'？'))return
-  const x=await api('import',{rows})
-  toast('新增 '+x.count+' 条，已跳过重复记录')
-  return load()
  }
  if(key in nav)view=key
  if(key==='day'){selected=arg;view='book'}
@@ -202,6 +213,7 @@ document.addEventListener('click',async e=>{
 })
 document.addEventListener('change',e=>{
  const el=e.target
+ if(el.id==='backup')restore(el).catch(error)
  if(el.id==='file')photo(el.files[0])
  if(el.id==='date'&&el.value&&el.validity.valid){selected=el.value;load().catch(error)}
 })
@@ -212,7 +224,8 @@ document.addEventListener('submit',async e=>{
  button.disabled=true
  try{
   for(const input of form.querySelectorAll('input[type=number]'))b[input.name]=input.value===''?null:Number(input.value)
-  if(form.id==='auth')await api('code' in b?'register':'login',b)
+
+  if(form.id==='auth')await api(form.querySelector('[name=password]').autocomplete==='new-password'?'register':'login',b)
   if(form.id==='profile'){await api('profile',b,'PUT');toast('目标已保存')}
   if(form.id==='chat'){
    const answer=$('#answer'),web=b.mode==='web'
@@ -241,3 +254,22 @@ document.addEventListener('submit',async e=>{
  }catch(err){error(err)}finally{button.disabled=false}
 })
 load().catch(e=>{login();if(e.message!=='请重新登录')error(e)})
+
+async function restore(el){
+ const file=el.files[0]
+ if(!file)return
+ el.disabled=true
+ try{
+  const {rows}=JSON.parse(await file.text())
+  if(!Array.isArray(rows)||!rows.length)throw Error('没有可导入的记录')
+  if(!confirm('导入 '+rows.length+' 条记录到私人云端？重复项会跳过。'))return
+  let count=0
+  for(let i=0;i<rows.length;i+=50)count+=(await api('import',{rows:rows.slice(i,i+50)})).count
+  await load()
+  toast('已新增 '+count+' 条，跳过重复项 '+(rows.length-count)+' 条')
+ }catch(e){throw Error('请核对文件并重试，已导入的记录会跳过。'+e.message)}
+ finally{el.disabled=false;el.value=''}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&user&&!dlg.open&&['home','chart','book'].includes(view))load().catch(error)
+})
