@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,NODE_ENV:'test',HOST:'127.0.0.1',PORT:'0',DATABASE_URL:'',INVITE_CODE:''}})
+const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,NODE_ENV:'test',HOST:'127.0.0.1',PORT:'0',DEEPSEEK_API_KEY:'',DATABASE_URL:'',INVITE_CODE:''}})
 try{
  const url='http://127.0.0.1:'+String((await once(server.stdout,'data'))[0]).trim().split(' ')[1]+'/api/'
  let cookie=''

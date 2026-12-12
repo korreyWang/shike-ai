@@ -17,7 +17,7 @@ const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.g
 const today=()=>date(new Date())
 function shift(s,n){const d=new Date(s+'T12:00');d.setDate(d.getDate()+n);return date(d)}
 let displayed=today(),selected=today(),view='home',user,seq=0,timer
-const nav={home:'概览',book:'记录',chart:'报告',spark:'阅读',settings:'我的'}
+const nav={home:'概览',book:'记录',chart:'报告',spark:'助手',settings:'我的'}
 const units={cal:'热量',protein:'蛋白质',carbs:'碳水',fat:'脂肪',water:'饮水'}
 const unit=k=>k==='water'?'ml':k==='cal'?'kcal':'g'
 const round=x=>Math.round(x*100)/100
@@ -123,14 +123,33 @@ function settings(){
  <article class="card"><h2>${esc(user.name)}</h2><p>${guest?"访客记录只保存在此浏览器。请先导出，再登录导入。":"云端体验期至 2027 年 1 月 10 日，请在此前导出。"}导出文件含个人信息，请妥善保管。</p>
  ${btn('export','导出全部记录') } ${guest?"":`<label>导入食刻记录<input id="backup" type="file" accept=".json,application/json"></label><p>选择原版「我的」导出的 JSON 文件。按记录编号去重，不覆盖已有记录或目标。</p><p>手机和电脑登录同一食刻账号，刷新即可查看最新记录。</p>`}${btn("logout",guest?"返回登录":"退出登录","danger")}</article></div>`
 }
+function aiNotice(){
+ if(guest)return '登录食刻账号后可使用 AI 体验额度。'
+ if(!user.chat)return '站点尚未配置 DeepSeek，AI 暂不可用。'
+ return '今日还可用 '+user.quota.left+' 次 · 每人每天 '+user.quota.personal+' 次，共享全站额度。北京时间零点重置。请求发出后计次，失败也可能计入。'
+}
+async function updateQuota(){
+ const owner=user
+ if(guest||!owner?.chat)return
+ try{
+  const q=await api('quota')
+  if(user!==owner)return
+  owner.quota=q
+  document.querySelectorAll('.quota').forEach(el=>el.textContent=aiNotice())
+ }catch{}
+}
 function assistant(){
- return `<article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org}</small></a>`).join('')}</article>`
+ return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2><p>${user.chat?'本次问题将发送给 DeepSeek，不附带饮食记录。':'可在右侧或下方查看健康阅读。'}</p>
+ <p class="quota">${aiNotice()}</p>${guest?btn("logout","去登录"):""}<label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option><option value="web">联网搜索 · DeepSeek Flash</option></select></label>
+ <small>联网时，搜索结果会增加计费用量。请勿输入敏感信息。</small>
+ <textarea name="question" maxlength="2000" required aria-label="提问" placeholder="输入问题"></textarea><button class="primary" ${user.chat?'':'disabled'}>发送</button><div id="answer" aria-live="polite"></div></form>
+ <article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org} ↗</small></a>`).join('')}</article></div>`
 }
 function render(){
  const daily=user.rows.filter(r=>r.date===selected)
  const meal=daily.filter(r=>r.kind==='meal'),x=stats(daily,'cal'),g=user.profile.cal
  const dateBar=`<div class="dates">${btn('prev','‹','arrow')}<input type="date" aria-label="查看日期" id="date" min="2000-01-14" max="${today()}" value="${selected}">${selected<today()?btn('next','›','arrow')+btn('today','今天'):''}</div>`
- const actions=`<div class="actions">${btn('meal',ic('plus')+'记录一餐','primary')}${btn('water',ic('water')+'饮水')}</div>`
+ const actions=`<div class="actions">${btn('meal',ic('plus')+'记录一餐','primary')}${btn('photo',ic('camera')+'拍照识别')}${btn('water',ic('water')+'饮水')}</div>`
  const summary=`<article class="card"><h2>${view==='chart'?'饮食日报':'营养概览'} <small>已记 ${meal.length} 餐</small></h2><div class="metrics">${metrics(daily)}</div>
  <p>${!daily.length?'记录一餐或一杯水后，这里会显示当天的合计。':x.missing?'还有 '+x.missing+' 餐未填热量，当前仅合计已填数值。':x.sum!=null&&g?'已记热量'+(g>=x.sum?'距目标还差 ':'超出目标 ')+round(Math.abs(g-x.sum))+' kcal。':'横线表示没有数据。可在「我的」设置每日目标。'}</p></article>`
  app.innerHTML=`<header>${brand}<nav>${Object.entries(nav).map(([k,v])=>btn(k,ic(k)+v,k===view?'on':'')).join('')}</nav></header>
@@ -171,7 +190,7 @@ async function photo(file){
   if(!dlg.open||!label.isConnected)return
   const x=await api('ai/analyze-food',{image:canvas.toDataURL('image/jpeg',.83)})
   if(dlg.open&&label.isConnected)entry({...x,kind:'meal',estimated:true})
- }catch(e){label.textContent=e.message+'，可以手动填写。';if(label.isConnected)$('#file').disabled=false}
+ }catch(e){label.textContent=e.message+'，可以手动填写。';if(label.isConnected){$('#file').disabled=false;$('#file').value=''}}finally{await updateQuota()}
 }
 
 async function action(id){
@@ -189,7 +208,8 @@ async function action(id){
   dlg.close()
   return load()
  }
- if(key==='photo')return modal('拍照或上传',`<p id="status">${user.vision?'选择后将压缩并发送照片至视觉服务，仅保存你确认的记录。':'尚未配置视觉模型，请手动填写。'}</p>${user.vision?'<input aria-label="选择照片" type="file" id="file" accept="image/*">':''}${btn('meal','手动填写')}`)
+ if(key==='access'){dlg.close();return action('logout')}
+ if(key==='photo')return modal('拍照或上传',`<p class="quota">${aiNotice()}</p>${guest?btn("access","去登录"):""}<p id="status">${user.vision?'选择后自动压缩并发送至 DeepSeek，照片不写入本站数据库。估算需核对后保存。':'也可以直接手动填写。'}</p>${user.vision?'<input aria-label="选择照片" type="file" id="file" accept="image/*">':''}${btn('meal','手动填写')}`)
  if(key==='export'){
   const data=await api('data?start=2000-01-01&end=2099-12-31')
   const link=document.createElement('a')
@@ -242,7 +262,7 @@ document.addEventListener('submit',async e=>{
      link.textContent='['+(i+1)+'] '+source.title+' · '+url.hostname+' ↗'
      answer.append(link)
     }
-   }catch(err){answer.textContent=err.message}
+   }catch(err){answer.textContent=err.message}finally{await updateQuota()}
    return
   }
   if(form.id==='entry'){

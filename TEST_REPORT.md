@@ -1,1 +1,2 @@
-Node 24 本地 SQLite 兼容模式测试注册、登录、退出、账号隔离、写入、重复导入及禁用 AI 通过。Edge 通过 Node 转发在 320、390、1280 宽度完成注册、保存、报告和布局回归。测试命令 node test.mjs 和 node browser-test.mjs。生产 PostgreSQL 与真实手机需另验。
+Node 24 本地 SQLite 兼容模式测试注册、登录、退出、账号隔离、写入、重复导入及默认未配置密钥状态 通过。Edge 通过 Node 转发在 320、390、1280 宽度完成注册、保存、报告和布局回归。测试命令 node test.mjs 和 node browser-test.mjs。生产 PostgreSQL 与真实手机需另验。
+追加测试：node ai-test.mjs 使用本地替身检查登录要求、图片格式、对话、联网来源、识图候选值、未确认不入库、个人和全站额度、超额回滚、402 脱敏。真实上游调用需配置站点密钥。
