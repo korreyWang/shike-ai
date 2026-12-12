@@ -22,7 +22,13 @@ test('Shike integration',async t=>{
  }
  t.after(async()=>{await stop();mock.close();rmSync(dir,{recursive:true,force:true})})
  async function start(vision=false){
-  server=spawn(process.execPath,['server.mjs'],{env:{...process.env,NODE_ENV:'test',PORT:'0',HOST:'127.0.0.1',INVITE_CODE:'',DATA_DIR:dir,DEEPSEEK_API_KEY:'',
+  // Intercept only chat in the child process. Keep the actual vision HTTP fixture.
+  const stub=`globalThis.Date=class extends Date{constructor(...args){super(...(args.length?args:['2026-12-31T16:05:00Z']))}}
+   const original=globalThis.fetch
+   globalThis.fetch=(url,options)=>url==='https://api.deepseek.com/chat/completions'
+    ?Response.json({choices:[{message:{content:options.body}}]}):original(url,options)`
+  const args=vision?['--import','data:text/javascript,'+encodeURIComponent(stub)]:[]
+  server=spawn(process.execPath,[...args,'server.mjs'],{env:{...process.env,NODE_ENV:'test',PORT:'0',HOST:'127.0.0.1',INVITE_CODE:'',DATA_DIR:dir,DEEPSEEK_API_KEY:vision?'fixture':'',
    VISION_URL:'http://127.0.0.1:'+mock.address().port,VISION_MODEL:'test',VISION_API_KEY:vision?'fixture':''},stdio:['ignore','pipe','inherit']})
   const [line]=await once(server.stdout,'data')
   url='http://127.0.0.1:'+String(line).trim().split(' ')[1]+'/api/'
@@ -71,6 +77,16 @@ test('Shike integration',async t=>{
   assert.equal(data.profile.cal,1900);assert.equal(data.rows.length,2)
   r=data.rows.find(x=>x.kind==='meal')
   assert.equal(r.cal,260)
+ })
+ await t.test('Beijing midnight, direct clock and chat context',async()=>{
+  const response=await call('ai/chat',{question:'今天几号？'})
+  assert.equal(response.reply,'北京时间 2027年1月1日 星期五 00:05。')
+  const question='今天有NBA杯决赛吗？'
+  const {messages}=JSON.parse((await call('ai/chat',{question})).reply)
+  assert.equal(messages[0].role,'system')
+  assert.match(messages[0].content,/2027年1月1日 星期五 00:05/)
+  assert.match(messages[0].content,/无法实时核实/)
+  assert.deepEqual(messages[1],{role:'user',content:question})
  })
  await t.test('account isolation and logout',async()=>{
   cookie=''
