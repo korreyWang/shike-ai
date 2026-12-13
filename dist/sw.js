@@ -1,4 +1,4 @@
-const CACHE='shike-shell-5.4.0'
+const CACHE='shike-shell-5.4.1'
 const shell=['/','/app.js','/core.js','/style.css','/app.webmanifest','/icon180.png','/icon192.png','/icon512.png']
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(shell))))
 self.addEventListener('activate',event=>event.waitUntil((async()=>{

@@ -18,7 +18,7 @@ const date=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.g
 const today=()=>date(new Date())
 function shift(s,n){const d=new Date(s+'T12:00');d.setDate(d.getDate()+n);return date(d)}
 let displayed=today(),selected=today(),view='home',user,seq=0,timer
-const nav={home:'首页',plan:'计划',book:'记录',spark:'管家',settings:'我的',chart:'报告'}
+const nav={home:'首页',plan:'计划',book:'记录',spark:'AI 助手',settings:'我的',chart:'报告'}
 const units={cal:'热量',protein:'蛋白质',carbs:'碳水',fat:'脂肪',water:'饮水'}
 const unit=k=>k==='water'?'ml':k==='cal'?'kcal':'g'
 const round=x=>Math.round(x*100)/100
@@ -233,7 +233,7 @@ function generate(one){
  const ids=upcoming().filter(k=>!one||k===one)
  if(!ids.length)return toast('这些餐次都已记录')
  const context=JSON.stringify({偏好:memoryText(),每日目标:user.profile,待安排:ids.map(mealName),同日其他待吃计划:one?upcoming().filter(k=>k!==one&&k.slice(0,10)===one.slice(0,10)&&user.life.plan[k]).map(k=>[mealName(k),user.life.plan[k].food,user.life.plan[k].price]):undefined,今日已记:byDay(today()).map(r=>[r.type,r.food,r.cost]),替换时避开:one?user.life.plan[one]?.food:undefined},null,1)
- modal('生成餐单前确认',`<p>以下内容会发送给 DeepSeek，消耗一次共享额度。生成后可先检查再替换，不改动日记。</p><details><summary>预览发送内容 · ${ids.length} 餐</summary><div class="response">${esc(context)}</div></details><button id="goPlan" class="primary">确认发送并生成</button><div id="proposal" role="status"></div>`)
+ modal('生成餐单前确认',`<p>以下内容会发送给 云端 AI 助手，消耗一次共享额度。生成后可先检查再替换，不改动日记。</p><details><summary>预览发送内容 · ${ids.length} 餐</summary><div class="response">${esc(context)}</div></details><button id="goPlan" class="primary">确认发送并生成</button><div id="proposal" role="status"></div>`)
  const go=$('#goPlan'),box=$('#proposal'),owner=user
  go.onclick=async()=>{
   go.disabled=true;box.textContent='正在安排餐单…'
@@ -321,7 +321,7 @@ function settings(){
 }
 function aiNotice(){
  if(guest)return '登录食刻账号后可使用 AI 体验额度。'
- if(!user.chat)return '站点尚未配置 DeepSeek，AI 暂不可用。'
+ if(!user.chat)return 'AI 助手暂未启用。'
  return '个人不限每日次数 · 全站今日剩余 '+user.quota.left+' / '+user.quota.total+' 次。北京时间零点重置。请求发出后计次，失败也可能计入。'
 }
 async function updateQuota(){
@@ -460,7 +460,7 @@ function nearby(reply='',slot=''){
  <label>搜索半径<select id="radius"><option value="1000">1 公里</option><option value="2000" selected>2 公里</option><option value="5000">5 公里</option></select></label>
  <label>或手填城市和商圈（将清除定位）<input id="area" autocomplete="off" maxlength="60" placeholder="例如 南京 江浦校区"></label>
  <div id="maps"></div>
- ${user.chat?'<h3>在这里查商家</h3><p>仅将手填商圈和搜索词发送给 DeepSeek 联网搜索。消耗一次 AI 额度，不记入问答历史。请勿填门牌号。</p><button id="lookup" disabled>联网查找</button><div class="response" id="matches" role="status"></div>':''}
+ ${user.chat?'<h3>在这里查商家</h3><p>仅将手填商圈和搜索词发送给 云端 AI 助手 联网搜索。消耗一次 AI 额度，不记入问答历史。请勿填门牌号。</p><button id="lookup" disabled>联网查找</button><div class="response" id="matches" role="status"></div>':''}
  </section>`)
  const root=$('#shop'),area=$('#area'),item=$('#item'),radius=$('#radius'),pos=$('#pos'),locate=$('#locate'),forget=$('#forget'),lookup=$('#lookup'),matches=$('#matches')
  const compare=()=>{
@@ -524,19 +524,19 @@ function nearby(reply='',slot=''){
  refresh()
 }
 function assistant(){
- return `<div class="grid"><form id="chat" class="card"><h2>饮食助手</h2>${guest?'':btn('past','提问历史')} ${btn('near','附近能买什么')}<p>${user.chat?'想结合饮食日记提问？选择「分析我的记录」。':'可在右侧或下方查看健康阅读。'}</p>
- <p class="quota">${aiNotice()}</p>${guest?btn("logout","去登录"):""}<label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option>${user.chat?'<option value="diary">分析我的记录</option>':''}<option value="web">联网搜索 · DeepSeek Flash</option></select></label>
+ return `<div class="grid"><form id="chat" class="card"><h2>饮食问答</h2>${guest?'':btn('past','提问历史')} ${btn('near','附近能买什么')}<p>${user.chat?'想结合饮食日记提问？选择「分析我的记录」。':'可在右侧或下方查看健康阅读。'}</p>
+ <p class="quota">${aiNotice()}</p>${guest?btn("logout","去登录"):""}<label>回答方式<select name="mode"><option value="local">普通对话 · 不联网</option>${user.chat?'<option value="diary">分析我的记录</option>':''}<option value="web">联网搜索</option></select></label>
  <small id="hint">普通对话和联网搜索只发送问题，不读取日记。</small>
  <section id="context" hidden>
  <div class="fields"><label>分析范围<select id="span"><option value="1">单日</option><option value="7">连续七天</option></select></label>
  <label>截至日期<input type="date" id="end" min="2000-01-14" max="${today()}" value="${selected}"></label></div>
  <p id="coverage" aria-live="polite"></p>
  <details><summary>查看将发送的记录</summary><div id="preview"></div></details>
- <p>仅在点击下方分析按钮时，将预览和问题发送给 DeepSeek。不会联网搜索，也不附带照片、备注、心情或花费。</p>
+ <p>仅在点击下方分析按钮时，将预览和问题发送给 云端 AI 助手。不会联网搜索，也不附带照片、备注、心情或花费。</p>
  ${btn('refresh-diary','刷新预览','link')}
  </section>
  ${guest?'':'<label class="remember"><input name="remember" type="checkbox" checked> 保存至本账号历史（最近 100 条，回答可能含饮食数据）</label>'}
- ${user.chat&&memoryText()?`<details id="memory"><summary>使用我的偏好（可选）</summary><p class="memory">${esc(memoryText())}</p><label class="remember"><input type="checkbox" name="memory">随本次提问发给 DeepSeek，联网时不发送</label></details>`:''}
+ ${user.chat&&memoryText()?`<details id="memory"><summary>使用我的偏好（可选）</summary><p class="memory">${esc(memoryText())}</p><label class="remember"><input type="checkbox" name="memory">随本次提问发给 云端 AI 助手，联网时不发送</label></details>`:''}
  <textarea name="question" maxlength="2000" required aria-label="提问" placeholder="输入问题"></textarea><button class="primary" ${user.chat?'':'disabled'}>发送</button><div id="answer" aria-live="polite"></div><div id="planTools" hidden>${btn('near','按这份建议找附近商家')}</div></form>
  <article class="card"><h2>健康阅读</h2>${sources.map(([title,org,,url])=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${title}<small>${org} ↗</small></a>`).join('')}</article></div>`
 }
@@ -635,7 +635,7 @@ async function action(id){
   return load()
  }
  if(key==='access'){dlg.close();return action('logout')}
- if(key==='photo')return modal('拍照或上传',`<p class="quota">${aiNotice()}</p>${guest?btn("access","去登录"):""}<p id="status">${user.vision?'选择后自动压缩并发送至 DeepSeek，照片不写入本站数据库。估算需核对后保存。':'也可以直接手动填写。'}</p>${user.vision?'<input aria-label="选择照片" type="file" id="file" accept="image/*">':''}${btn('meal','手动填写')}`)
+ if(key==='photo')return modal('拍照或上传',`<p class="quota">${aiNotice()}</p>${guest?btn("access","去登录"):""}<p id="status">${user.vision?'选择后自动压缩并发送至 云端 AI 助手，照片不写入本站数据库。估算需核对后保存。':'也可以直接手动填写。'}</p>${user.vision?'<input aria-label="选择照片" type="file" id="file" accept="image/*">':''}${btn('meal','手动填写')}`)
  if(key==='export'){
   const data=await api('data?start=2000-01-01&end=2099-12-31')
   const link=document.createElement('a')
