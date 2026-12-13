@@ -6,3 +6,7 @@ Node 24 本地 SQLite 兼容模式测试注册、登录、退出、账号隔离�
 ## 提问历史和附近购买
 
 Node 24 本地执行 node --check server.mjs、node --check dist/app.js、node test.mjs、node ai-test.mjs、node diary-test.mjs、node history-test.mjs、node check.cjs。新增 SQLite 与模拟上游测试覆盖未登录拒绝、取消保存、102 次提问仅保留最新 100 条、跨账号读取和删除隔离、单删与清空。前端用模拟 DOM 验证计划关键词、点击前不定位、拒绝定位、坐标取整、手填覆盖、联网请求不包含定位和日记、过期响应丢弃。未使用真实付费模型、真实位置或生产账号，手机授权、地图跳转、实时商家结果与生产数据库读写尚未实测。
+
+## 5.3
+
+Node 24.24.0 下运行 npm test，含 test.mjs、ai-test.mjs、diary-test.mjs、check.cjs、history-test.mjs、upgrade-test.mjs。新增临时 SQLite 文件重启、跨账号隔离、乐观锁冲突、非法日期和睡眠、AI 计划确认与数量、偏好开关、已记餐次优先、合计超预算、清单去重和输出转义测试。AI 使用测试替身，前端脚本采用模拟 DOM。以上测试不代表生产数据库重启、真实模型输出、手机定位、商家价格或后台推送验证。
