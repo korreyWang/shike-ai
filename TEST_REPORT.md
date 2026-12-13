@@ -10,3 +10,7 @@ Node 24 本地执行 node --check server.mjs、node --check dist/app.js、node t
 ## 5.3
 
 Node 24.24.0 下运行 npm test，含 test.mjs、ai-test.mjs、diary-test.mjs、check.cjs、history-test.mjs、upgrade-test.mjs。新增临时 SQLite 文件重启、跨账号隔离、乐观锁冲突、非法日期和睡眠、AI 计划确认与数量、偏好开关、已记餐次优先、合计超预算、清单去重和输出转义测试。AI 使用测试替身，前端脚本采用模拟 DOM。以上测试不代表生产数据库重启、真实模型输出、手机定位、商家价格或后台推送验证。
+
+## 5.4
+
+npm test 新增 mobile-test.mjs。使用临时 SQLite 旧表、模拟 Brevo HTTP 响应及模拟 Service Worker 缓存。覆盖无邮件配置拒绝注册、验证码用途隔离、5 次失败、重放、错误密码、重置后旧会话与原密码失效、老账号绑定与邮箱登录、发信失败、应用清单、PNG 尺寸、离线首页及 API 缓存排除。未发送真实邮件，未实测原生手机安装。未启用生产密钥前不代表实际投递通过。

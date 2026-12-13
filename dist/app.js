@@ -60,15 +60,58 @@ async function api(path,b,method=b?'POST':'GET'){
  return data
 }
 const btn=(id,label,cl='')=>`<button type="button" class="${cl}" data-act="${id}">${label}</button>`
-const brand=`<strong class="brand">${ic('leaf')} 食刻 AI <small>5.3</small></strong>`
-function login(register=false){
+const brand=`<strong class="brand">${ic('leaf')} 食刻 AI <small>5.4</small></strong>`
+let installer
+window.addEventListener?.('beforeinstallprompt',e=>{e.preventDefault();installer=e})
+window.addEventListener?.('appinstalled',()=>{installer=null;toast('食刻 AI 已安装')})
+if(globalThis.navigator?.serviceWorker)navigator.serviceWorker.register('/sw.js').catch(()=>toast('离线功能未就绪，请联网后刷新'))
+async function installApp(){
+ if(window.matchMedia('(display-mode: standalone)').matches||navigator.standalone)return toast('已在独立应用中打开')
+ if(installer){
+  const event=installer
+  installer=null
+  try{await event.prompt();await event.userChoice;return}catch{}
+ }
+ modal('安装食刻 AI',`<div class="install"><img src="/icon192.png" width="64" height="64" alt=""><h3>添加到主屏幕</h3></div>
+ <h3>iPhone / iPad</h3><p>用 Safari 打开本站，轻点分享，选择「添加到主屏幕」。如有「作为网页 App 打开」，请开启后点「添加」。</p>
+ <h3>安卓 / 电脑</h3><p>在 Chrome 或 Edge 菜单中选择「安装应用」或「添加到主屏幕」。未出现时请尝试系统浏览器。</p>
+ <p>首次请联网打开。离线时请选择本机模式。访客记录可能与浏览器分开保存，安装前请先导出备份。</p>`)
+}
+const codeFields=purpose=>`<label>邮箱验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位数字" required></label>
+ ${btn('sendcode:'+purpose,'发送验证码')}<p role="status" id="mailStatus">10 分钟内有效，请勿告诉他人。</p>`
+async function sendCode(purpose){
+ const form=$(purpose==='bind'?'#bind':'#auth'),el=form.elements.email,tip=$('#mailStatus')
+ if(!el.reportValidity())return
+ const button=form.querySelector('[data-act^="sendcode"]')
+ tip.textContent='正在请求验证码…'
+ try{
+  await api(purpose==='bind'?'bind-code':'email-code',{email:el.value,purpose})
+  tip.textContent=purpose==='reset'?'如果该邮箱已验证，请查收重置邮件。':purpose==='bind'?'请查收绑定邮件。':'如果该邮箱可注册，请查收验证码。已有账号请直接登录。'
+  const end=Date.now()+60000
+  const timer=setInterval(()=>{
+   const left=Math.ceil((end-Date.now())/1000)
+   if(!button.isConnected||left<=0){clearInterval(timer);button.disabled=false;button.textContent='重新发送';return}
+   button.textContent=left+' 秒后重发';button.disabled=true
+  },250)
+ }catch(e){tip.textContent=e.message}
+}
+function login(register=false,reset=false){
  app.innerHTML=`<main class="welcome"><section>${brand}<h1>一餐一记，<br>看见饮食的变化。</h1><p>从今天的第一餐开始，记录营养、饮水和心情。</p>
  <svg class="fruit" viewBox="0 0 320 160" aria-hidden="true"><path fill="#a6c99e" d="M32 135Q0 20 118 40Q124 138 32 135"/><circle cx="143" cy="94" r="62" fill="#ffb55e"/><path d="M142 38Q166 0 222 20Q202 58 142 38" fill="#4fa783"/><path d="M196 77h117a58 58 0 0 1-117 0" fill="#82b582"/><path d="M204 77h101a50 50 0 0 1-101 0" fill="#ffe8aa"/><path d="M211 77h87a43 43 0 0 1-87 0" fill="#f48260"/><path stroke="#173e36" stroke-width="5" d="M231 88l-2 6m24-2v7m21-11 3 6"/></svg></section>
- <form id="auth" class="card"><h2>${register?'创建账号':'登录食刻'}</h2>
- <label>账号<input name="name" autocomplete="username" maxlength="32" required></label>
- <label>密码<input type="password" name="password" placeholder="至少 8 位" autocomplete="${register?'new':'current'}-password" minlength="8" maxlength="128" required></label>
+ <form id="auth" class="card" data-mode="${reset?'reset':register?'register':'login'}"><h2>${reset?'找回密码':register?'创建账号':'登录食刻'}</h2>
+ <label>${register?'电子邮箱':'邮箱或原用户名'}<input name="${register?'email':'name'}" type="${register?'email':'text'}" placeholder="${register?'name@example.com':'输入邮箱或原用户名'}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
+ ${register?codeFields(reset?'reset':'register'):''}
+ <label>${reset?'新密码':'密码'}<input type="password" name="password" placeholder="至少 8 位" autocomplete="${register?'new':'current'}-password" minlength="8" maxlength="128" required></label>
+ ${register?'<label>确认密码<input type="password" name="repeat" autocomplete="new-password" required maxlength="128"></label><p>仅已验证的邮箱可用于找回密码。老用户请用原用户名登录，在「我的」绑定邮箱。</p>':''}
  <p>免费体验 · 云端数据库预计 2027 年 1 月 11 日到期，请在 1 月 10 日前导出记录。请勿填写敏感资料。</p>
- <button class="primary">${register?'注册并登录':'登录'}</button>${btn(register?'login':'register',register?'已有账号，去登录':'第一次使用？创建账号','link')}${btn('guest','无需注册，使用本机模式')}</form></main>`
+ <p id="mailState" role="status"></p><button class="primary">${reset?'重置密码':register?'注册并登录':'登录'}</button>${btn(register?'login':'register',register?'已有账号，去登录':'第一次使用？创建账号','link')}${register?'':btn('recover','忘记密码？','link')}${btn('guest','无需注册，使用本机模式')}${btn('install','安装食刻 AI','link')}</form></main>`
+ const state=$('#mailState')
+ api('status').then(data=>{
+  if(!data.mailReady&&state.isConnected){
+   state.textContent='邮件服务暂未开启，注册、绑定与找回密码已暂停。原账号仍可登录。'
+   if(register)for(const button of $('#auth').querySelectorAll('.primary,[data-act^="sendcode"]'))button.disabled=true
+  }
+ }).catch(()=>{})
 }
 async function load(){
  const id=++seq
@@ -154,7 +197,7 @@ function homeHero(d,x,g){
  const p=user.life.prefs,rows=byDay(d),paid=money(rows),n=rows.filter(r=>r.cost==null).length
  const slot=upcoming()[0],m=user.life.plan[slot]
  const pct=g&&x.sum!=null?Math.round(100*x.sum/g):null
- return `<section class="hero"><div><small>SHIKE　/　5.3　·　${esc(p.goal||'我的饮食日记')}</small>
+ return `<section class="hero"><div><small>SHIKE　/　5.4　·　${esc(p.goal||'我的饮食日记')}</small>
  <h2>${d===today()?(m?esc(m.food):'今天吃什么？'):'回看 '+d}</h2>
  <p>${d===today()&&slot?mealName(slot)+' · ':''}已填花费 ¥${paid}${n?'（缺 '+n+' 餐）':''}${p.budget?' / 每日预算 ¥'+p.budget:''}</p>
  ${btn('plan',m?'查看餐单':'安排七天餐单')} ${btn('prefs','偏好与预算')}</div>
@@ -270,10 +313,10 @@ function restoreDevice(data){
 }
 
 function settings(){
- return `<div class="toolbar card"><h2>我的偏好</h2><p class="memory">${esc(memoryText()||'填写预算、目标或忌口，让计划更适合你。')}</p>${btn('prefs','编辑偏好与提醒')} ${btn('chart','身体与周报')} ${btn('theme','切换明暗')}</div><div class="grid"><form class="card" id="profile"><h2>每日目标</h2><p>按个人计划填写，留空则不做比较。</p>
+ return `<div class="toolbar card"><h2>我的偏好</h2><p class="memory">${esc(memoryText()||'填写预算、目标或忌口，让计划更适合你。')}</p>${btn('prefs','编辑偏好与提醒')} ${btn('chart','身体与周报')} ${btn('theme','切换明暗')} ${btn('install','安装食刻 AI')}</div><div class="grid"><form class="card" id="profile"><h2>每日目标</h2><p>按个人计划填写，留空则不做比较。</p>
  ${['cal','protein','water'].map(k=>field(k,units[k]+' · '+unit(k),user.profile[k],k==='protein'?1000:20000,1)).join('')}
  <button class="primary">保存目标</button></form>
- <article class="card"><h2>${esc(user.name)}</h2><p>${guest?"访客记录只保存在此浏览器。请先导出，再登录导入。":"云端体验期至 2027 年 1 月 10 日，请在此前导出。"}含偏好和身体数据，问答请在提问历史另行导出。导出文件含个人信息，请妥善保管。</p>
+ <article class="card"><h2>${esc(user.name)}</h2>${guest?'':user.email?'<p>已验证 · '+esc(user.email)+'</p>':btn('bind','绑定找回密码邮箱')}<p>${guest?"访客记录只保存在此浏览器。请先导出，再登录导入。":"云端体验期至 2027 年 1 月 10 日，请在此前导出。"}含偏好和身体数据，问答请在提问历史另行导出。导出文件含个人信息，请妥善保管。</p>
  ${btn('export','导出日记和计划备份') } ${guest?'<label>恢复备份至本机<input id="device" type="file" accept=".json"></label>':`<label>导入食刻记录<input id="backup" type="file" accept=".json,application/json"></label><p>选择原版「我的」导出的 JSON 文件。按记录编号去重，不覆盖已有记录或目标。</p><p>手机和电脑登录同一食刻账号，刷新即可查看最新记录。</p>`}${btn("logout",guest?"返回登录":"退出登录","danger")}</article></div>`
 }
 function aiNotice(){
@@ -550,6 +593,10 @@ async function photo(file){
 async function action(id){
  const [key,arg]=id.split(':')
  const row=user?.rows.find(r=>r.id===arg)
+ if(key==='recover')return login(true,true)
+ if(key==='sendcode')return sendCode(arg)
+ if(key==='bind')return modal('绑定邮箱',`<form id="bind"><p>验证后可使用邮箱登录和找回密码。仅绑定你本人的邮箱。</p><label>电子邮箱<input name="email" autocomplete="email" type="email" required maxlength="254"></label>${codeFields('bind')}<label>当前账号密码<input type="password" name="password" autocomplete="current-password" required maxlength="128"></label><button class="primary">确认绑定</button></form>`)
+ if(key==='install')return installApp()
  if(key==='register'||key==='login')return login(key==='register')
  if(key==='guest'){guest=true;return load()}
  if(key==='logout'){if(!guest)await api('logout',{});guest=false;user=null;view='home';selected=today();seq++;login();return}
@@ -633,7 +680,16 @@ document.addEventListener('submit',async e=>{
   if(form.id==='prefs')return await saveLife(l=>l.prefs=b)
   if(form.id==='body')return await saveLife(l=>l.body[form.dataset.day]=b)
   if(form.id==='dish')return await saveLife(l=>l.plan[form.dataset.slot]=b)
-  if(form.id==='auth')await api(form.querySelector('[name=password]').autocomplete==='new-password'?'register':'login',b)
+  if(form.id==='bind'){
+   await api('bind',b)
+   dlg.close();toast('邮箱已验证')
+  }
+  if(form.id==='auth'){
+   if(b.email!=null&&b.password!==b.repeat)throw Error('两次密码输入不一致')
+   delete b.repeat
+   await api(form.dataset.mode,b)
+   if(form.dataset.mode==='reset'){login();toast('密码已重置，请重新登录');return}
+  }
   if(form.id==='profile'){await api('profile',b,'PUT');toast('目标已保存')}
   if(form.id==='chat'){
    const answer=$('#answer'),web=b.mode==='web'
@@ -670,7 +726,7 @@ document.addEventListener('submit',async e=>{
   await load()
  }catch(err){error(err)}finally{button.disabled=false}
 })
-load().catch(e=>{login();if(e.message!=='请重新登录')error(e)})
+load().catch(e=>{login();if(e.message!=='请重新登录')toast('暂时无法连接云端，可使用本机模式')})
 
 async function restore(el){
  const file=el.files[0]

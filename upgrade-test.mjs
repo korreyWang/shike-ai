@@ -1,3 +1,5 @@
+import {DatabaseSync} from 'node:sqlite'
+import {scryptSync} from 'node:crypto'
 import './dist/core.js'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
@@ -6,6 +8,10 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 const dir=mkdtempSync(join(tmpdir(),'shike-'))
+const seed=new DatabaseSync(join(dir,'shike.sqlite'))
+seed.exec('CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,salt TEXT,pw BYTEA,profile TEXT)')
+for(const name of ['owner','second'])seed.prepare('INSERT INTO users(name,salt,pw,profile) VALUES(?,?,?,?)').run(name,'test',scryptSync('test-only','test',64),'{}')
+seed.close()
 const stub=`globalThis.fetch=async(url,opts)=>{
  const {messages,response_format}=JSON.parse(opts.body)
  const content=response_format?JSON.stringify({meals:[{food:'test meal',price:15,buy:'test item'}]}):messages.at(-1).content
@@ -13,7 +19,7 @@ const stub=`globalThis.fetch=async(url,opts)=>{
 }`
 let server,origin,cookie=''
 async function boot(){
- server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(stub),'server.mjs'],{env:{...process.env,PORT:'0',NODE_ENV:'development',HOST:'127.0.0.1',SHIKE_SQLITE:'1',DATA_DIR:dir,INVITE_CODE:'',DATABASE_URL:'',DEEPSEEK_API_KEY:'local-fixture',AI_SITE_LIMIT:'500'}})
+ server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(stub),'server.mjs'],{env:{...process.env,PORT:'0',NODE_ENV:'development',HOST:'127.0.0.1',BREVO_API_KEY:'',SHIKE_SQLITE:'1',DATA_DIR:dir,INVITE_CODE:'',DATABASE_URL:'',DEEPSEEK_API_KEY:'local-fixture',AI_SITE_LIMIT:'500'}})
  server.stderr.pipe(process.stderr)
  origin='http://127.0.0.1:'+String((await once(server.stdout,'data'))[0]).trim().split(' ')[1]
 }
@@ -29,7 +35,9 @@ try{
  const put=(rev,life,status)=>api('life',{rev,life},status,'PUT')
  const read=()=>api('data?start=2026-12-01&end=2026-12-13')
  await put(0,{},401)
- await api('register',{name:'owner',password:'test-only'})
+ await api('register',{name:'bypass',password:'test-only'},503)
+ await api('email-code',{email:'test@example.com',purpose:'register'},503)
+ await api('login',{name:'owner',password:'test-only'})
  await put(0,{body:{'2026-02-29':{sleep:4}}},400)
  await put(0,{body:{'2026-12-01':{sleep:25}}},400)
  await put(0,{plan:{bad:{food:'invalid'}}},400)
@@ -52,7 +60,7 @@ try{
  assert.equal(data.lifeRev,2)
  assert.equal(data.rows[0].channel,'外卖')
  cookie=''
- await api('register',{name:'second',password:'test-only'})
+ await api('login',{name:'second',password:'test-only'})
  assert.deepEqual((await read()).life,{})
  console.log('5.3 SQLite restart, isolation, revisions, plan validation, consent and preferences passed')
 }finally{if(server.exitCode===null&&!server.killed){server.kill();await once(server,'exit')}rmSync(dir,{recursive:true,force:true})}

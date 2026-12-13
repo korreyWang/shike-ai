@@ -2,7 +2,7 @@ import './dist/core.js'
 import {summarize} from './diary.mjs'
 import http from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
-import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto'
+import {randomInt,createHmac,randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 import {mkdirSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -14,18 +14,24 @@ const local=!cloud&&env.SHIKE_SQLITE==='1'
 if(local)mkdirSync(dir,{recursive:true})
 const db=cloud?new (await import('pg')).default.Pool({connectionString:env.DATABASE_URL,max:5,connectionTimeoutMillis:6000}):new DatabaseSync(local?join(dir,'shike.sqlite'):':memory:')
 const schema=`CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY,name TEXT UNIQUE,salt TEXT,pw BYTEA,profile TEXT);
+ CREATE INDEX IF NOT EXISTS login_fold ON users(lower(name));
  CREATE TABLE IF NOT EXISTS lifestyle(uid INTEGER PRIMARY KEY,rev INTEGER NOT NULL,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires BIGINT);
  CREATE TABLE IF NOT EXISTS entries(uid INTEGER,id TEXT,day TEXT,body TEXT,rev INTEGER DEFAULT 1,PRIMARY KEY(uid,id));
  CREATE TABLE IF NOT EXISTS chat_history(uid INTEGER NOT NULL,id TEXT NOT NULL,created BIGINT NOT NULL,question TEXT NOT NULL,mode TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(uid,id));
  CREATE INDEX IF NOT EXISTS chat_recent ON chat_history(uid,created DESC,id DESC);
  CREATE TABLE IF NOT EXISTS ai_usage(day TEXT,owner INTEGER,n INTEGER NOT NULL,PRIMARY KEY(day,owner));\n CREATE INDEX IF NOT EXISTS history ON entries(uid,day);`
-if(!cloud&&(local||env.NODE_ENV==='test'))db.exec(schema.replace('SERIAL','INTEGER'))
+const emailIndex='CREATE UNIQUE INDEX IF NOT EXISTS user_verified_email ON users(verified_email)'
+if(!cloud&&(local||env.NODE_ENV==='test')){
+ db.exec(schema.replace('SERIAL','INTEGER'))
+ if(!db.prepare('PRAGMA table_info(users)').all().some(r=>r.name==='verified_email'))db.exec('ALTER TABLE users ADD COLUMN verified_email TEXT')
+ db.exec(emailIndex)
+}
 let ready=false
 async function init(){
  if(!local&&!cloud&&env.NODE_ENV!=='test')fail(503,'同步暂不可用，请选择本机模式')
  if(!ready&&cloud){
-  await db.query(schema)
+  await db.query(schema+' ALTER TABLE users ADD COLUMN IF NOT EXISTS verified_email TEXT; '+emailIndex)
   ready=true
  }
 }
@@ -243,8 +249,91 @@ async function ai(photo,b,report=null){
   return out
  }catch{fail(422,'无法可靠识别，请手动填写')}
 }
+function emailAddress(value){
+ const parts=value.split('@')
+ const [localPart,domain]=parts
+ return parts.length===2&&localPart.length<=64&&/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i.test(localPart)&&
+ domain.includes('.')&&domain.split('.').every(s=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(s))&&/\.[a-z]{2,63}$/i.test(domain)
+}
+const mailReady=!!env.BREVO_API_KEY?.trim()&&emailAddress(env.MAIL_FROM||'')
+const challenges=new Map(),secret=token()
+const purposes={register:'注册新账号',reset:'重置密码',bind:'绑定邮箱'}
+function requireMail(){
+ if(!mailReady)fail(503,'邮件服务未配置，新注册、绑定邮箱和密码找回暂未开放')
+}
+function address(value){
+ const email=str(value,254).toLowerCase()
+ check(emailAddress(email),'请填写有效邮箱')
+ return email
+}
+function codeHash(key,code){return createHmac('sha256',secret).update(key+'|'+code).digest()}
+function consume(email,purpose,uid,code){
+ requireMail()
+ const key=purpose+':'+uid+':'+email,r=challenges.get(key)
+ if(!r||!r.sent||r.expires<=Date.now()||r.left<=0)fail(400,'验证码无效或已过期，请重新获取')
+ r.left--
+ if(typeof code!=='string'||!/^\d{6}$/.test(code)||!timingSafeEqual(r.hash,codeHash(key,code)))fail(400,'验证码错误，请检查邮件')
+ r.left=0
+ return r.account
+}
+let mailDay='',sent=0
+async function issue(email,purpose,uid=0){
+ requireMail()
+ check(Object.hasOwn(purposes,purpose))
+ const key=purpose+':'+uid+':'+email,now=Date.now()
+ for(const [k,r] of challenges)if(r.expires<=now)challenges.delete(k)
+ limit('mail:'+email,1)
+ limit('mail:site',20)
+ if(mailDay!==dateKey()){mailDay=dateKey();sent=0}
+ if(sent>=200)fail(429,'今日邮件额度已用完')
+ sent++
+ const code=String(randomInt(1000000)).padStart(6,'0')
+ const r={hash:codeHash(key,code),expires:now+600000,left:5,sent:false}
+ challenges.set(key,r)
+ if(purpose==='reset'){
+  const account=await sql('SELECT id FROM users WHERE verified_email=?').get(email)
+  if(!account)return
+  r.account=account.id
+ }
+ if(purpose==='register'&&await sql('SELECT id FROM users WHERE verified_email=? OR lower(name)=?').get(email,email))return
+ try{
+  const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+   headers:{'api-key':env.BREVO_API_KEY,'Content-Type':'application/json'},
+   body:JSON.stringify({sender:{name:'食刻 AI',email:env.MAIL_FROM},to:[{email}],subject:'食刻 AI · '+purposes[purpose],
+    textContent:'你正在'+purposes[purpose]+'，验证码为 '+code+'，10 分钟内有效，仅可使用一次。请勿将验证码告知他人。若非本人操作，请忽略。'})})
+  if(!response.ok||!(await response.json()).messageId)throw Error()
+  r.sent=true
+ }catch{fail(502,'邮件服务发送失败，请稍后重试或联系站点管理员')}
+}
+async function resetPassword(uid,email,password){
+ const salt=token(),pw=await hash(password,salt,64)
+ const conn=cloud?await db.connect():db
+ try{
+  if(!cloud){
+   db.exec('BEGIN IMMEDIATE')
+   if(!db.prepare('UPDATE users SET pw=?,salt=? WHERE id=? AND verified_email=?').run(pw,salt,uid,email).changes)fail(400,'无法重置')
+   db.prepare('DELETE FROM sessions WHERE uid=?').run(uid)
+   db.exec('COMMIT')
+  }else{
+   await conn.query('BEGIN')
+   const result=await conn.query('UPDATE users SET pw=$1,salt=$2 WHERE id=$3 AND verified_email=$4',[pw,salt,uid,email])
+   if(!result.rowCount)fail(400,'无法重置')
+   await conn.query('DELETE FROM sessions WHERE uid=$1',[uid])
+   await conn.query('COMMIT')
+  }
+ }catch(e){
+  if(cloud)await conn.query('ROLLBACK')
+  else db.exec('ROLLBACK')
+  throw e
+ }finally{if(cloud)conn.release()}
+}
+
 const assets=new Map()
-for(const [file,type] of Object.entries({'core.js':'text/javascript','index.html':'text/html','app.js':'text/javascript','style.css':'text/css'})){
+for(const size of [180,192,512]){
+ const raw=Buffer.from(readFileSync(new URL('./dist/icon'+size+'.b64',import.meta.url),'ascii'),'base64')
+ assets.set('/icon'+size+'.png',{type:'image/png',raw})
+}
+for(const [file,type] of Object.entries({'app.webmanifest':'application/manifest+json','sw.js':'text/javascript','core.js':'text/javascript','index.html':'text/html','app.js':'text/javascript','style.css':'text/css'})){
  const raw=readFileSync(new URL('./dist/'+file,import.meta.url))
  assets.set('/'+file,{type,raw,gz:gzipSync(raw)})
 }
@@ -259,12 +348,12 @@ const server=http.createServer(async(req,res)=>{
  try{
   const {pathname:p,searchParams:q}=new URL(req.url,'http://localhost'),m=req.method
   if(m==='GET'&&p==='/health')return send({ok:true})
-  if(m==='GET'&&p==='/api/status')return send({sync:local||cloud||env.NODE_ENV==='test',ai:enabled,personal,total})
+  if(m==='GET'&&p==='/api/status')return send({mailReady,sync:local||cloud||env.NODE_ENV==='test',ai:enabled,personal,total})
   const a=assets.get(p==='/'?'/index.html':p)
   if(m==='GET'&&a){
-   const zip=/\bgzip\b/.test(req.headers['accept-encoding'])
+   const zip=a.gz&&/\bgzip\b/.test(req.headers['accept-encoding'])
    if(zip)res.setHeader('Content-Encoding','gzip')
-   res.writeHead(200,{'Content-Type':a.type+'; charset=utf-8','Vary':'Accept-Encoding'})
+   res.writeHead(200,{'Content-Type':a.type+(a.gz?'; charset=utf-8':''),'Vary':'Accept-Encoding'})
    return res.end(zip?a.gz:a.raw)
   }
   if(!p.startsWith('/api/'))fail(404,'地址不存在')
@@ -273,23 +362,52 @@ const server=http.createServer(async(req,res)=>{
   await init()
   const cookie=(value,age)=>res.setHeader('Set-Cookie','sk='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(env.NODE_ENV==='production'?'; Secure':''))
   const sid=digest(req.headers.cookie?.match(/(?:^|; *)sk=([a-f0-9]{64})/)?.[1]||'')
+  if(m==='POST'&&p==='/api/email-code'){
+   const b=await read(req,2048)
+   check(['register','reset'].includes(b.purpose))
+   await issue(address(b.email),b.purpose)
+   return send({ok:true})
+  }
+  if(m==='POST'&&p==='/api/reset'){
+   const b=await read(req,4096),email=address(b.email)
+   check(typeof b.password==='string'&&b.password.length>=8&&b.password.length<=128)
+   const id=consume(email,'reset',0,b.otp)
+   await resetPassword(id,email,b.password)
+   return send({ok:true})
+  }
   if(m==='POST'&&(p==='/api/login'||p==='/api/register')){
    limit('auth'+req.socket.remoteAddress,25)
-   const b=await read(req,4096),name=str(b.name,32)
+   const b=await read(req,4096),input=str(b.email??b.name,254)
+   const email=emailAddress(input)
+   if(b.email!=null)check(email,'请填写有效的邮箱地址')
+   const name=email?input.toLowerCase():input
    check(typeof b.password==='string'&&b.password.length>=8&&b.password.length<=128,'密码需 8–128 位')
    const register=p.endsWith('register')
    if(register&&env.INVITE_CODE&&b.code!==env.INVITE_CODE)fail(403,'请核对邀请码')
-   const u=await sql('SELECT * FROM users WHERE name=?').get(name)
+   const fixture=env.NODE_ENV==='test'&&!cloud&&!local&&!mailReady&&!email
+   if(register&&!fixture){
+    requireMail()
+    check(email&&b.email!=null,'请使用邮箱验证码注册')
+    consume(name,'register',0,b.otp)
+   }
+   // Old usernames may differ only in case. Never merge those accounts.
+   let u
+   if(email){
+    const matches=await sql('SELECT * FROM users WHERE lower(name)=? OR verified_email=? LIMIT 2').all(name,name)
+    if(register&&matches.length)fail(409,'邮箱已注册，请直接登录')
+    u=matches.length===1?matches[0]:await sql('SELECT * FROM users WHERE name=?').get(input)
+   }else if(!register)u=await sql('SELECT * FROM users WHERE name=?').get(input)
    const salt=register||!u?token():u.salt,pw=await hash(b.password,salt,64)
    let id=u?.id
    if(register){
-    const result=await sql('INSERT INTO users(name,salt,pw,profile) VALUES(?,?,?,?) ON CONFLICT(name) DO NOTHING RETURNING id').run(name,salt,pw,'{}')
+    const result=await sql('INSERT INTO users(name,salt,pw,profile,verified_email) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id').run(name,salt,pw,'{}',email?name:null)
     if(!result.changes)fail(409,'账号已存在')
     id=result.lastInsertRowid
    }else if(!u||!timingSafeEqual(u.pw,pw))fail(401,'账号或密码错误')
    const value=token()
    await sql('DELETE FROM sessions WHERE token=?').run(sid)
-   await sql('INSERT INTO sessions VALUES(?,?,?)').run(digest(value),id,Date.now()+604800000)
+   const created=await sql('INSERT INTO sessions(token,uid,expires) SELECT ?,id,? FROM users WHERE id=? AND salt=?').run(digest(value),Date.now()+604800000,id,salt)
+   if(!created.changes)fail(401,'密码已更新，请重新登录')
    cookie(value,604800)
    return send({ok:true})
   }
@@ -298,10 +416,27 @@ const server=http.createServer(async(req,res)=>{
    cookie('',0)
    return send({ok:true})
   }
-  const user=await sql('SELECT id,name,profile FROM users JOIN sessions ON users.id=sessions.uid WHERE token=? AND expires>?').get(sid,Date.now())
+  const user=await sql('SELECT id,name,profile,verified_email FROM users JOIN sessions ON users.id=sessions.uid WHERE token=? AND expires>?').get(sid,Date.now())
   if(!user)fail(401,'请重新登录')
   const uid=user.id
   if(req.headers['x-account']&&req.headers['x-account']!==String(uid))fail(401,'账号已切换，请刷新页面')
+  if(m==='POST'&&(p==='/api/bind-code'||p==='/api/bind')){
+   requireMail()
+   check(!user.verified_email,'已绑定邮箱')
+   const b=await read(req,4096),email=address(b.email)
+   if(p==='/api/bind-code')await issue(email,'bind',uid)
+   else{
+    limit('bind:'+uid,8)
+    const account=await sql('SELECT salt,pw FROM users WHERE id=?').get(uid)
+    if(typeof b.password!=='string'||!timingSafeEqual(await hash(b.password,account.salt,64),account.pw))fail(400,'原密码有误')
+    consume(email,'bind',uid,b.otp)
+    try{
+     const update=await sql('UPDATE users SET verified_email=? WHERE id=? AND verified_email IS NULL AND salt=? AND NOT EXISTS (SELECT 1 FROM users WHERE lower(name)=? AND id<>?)').run(email,uid,account.salt,email,uid)
+     if(!update.changes)fail(409,'无法绑定，请核对账号与邮箱')
+    }catch{fail(409,'无法绑定，请核对账号与邮箱')}
+   }
+   return send({ok:true})
+  }
   if(p==='/api/history'){
    if(m==='GET'){
     const list=await sql('SELECT id,created,question,mode,body FROM chat_history WHERE uid=? ORDER BY created DESC,id DESC LIMIT 100').all(uid)
@@ -319,7 +454,7 @@ const server=http.createServer(async(req,res)=>{
    check(start<=end)
    const rows=await sql('SELECT id,body,rev FROM entries WHERE uid=? AND day BETWEEN ? AND ? ORDER BY day DESC').all(uid,start,end)
    const extra=await sql('SELECT rev,body FROM lifestyle WHERE uid=?').get(uid)
-   return send({life:extra?JSON.parse(extra.body):{},lifeRev:extra?.rev||0,uid,name:user.name,profile:JSON.parse(user.profile),vision:enabled,chat:enabled,quota:await quota(),rows:rows.map(r=>({...JSON.parse(r.body),id:r.id,rev:r.rev}))})
+   return send({email:user.verified_email,life:extra?JSON.parse(extra.body):{},lifeRev:extra?.rev||0,uid,name:user.name,profile:JSON.parse(user.profile),vision:enabled,chat:enabled,quota:await quota(),rows:rows.map(r=>({...JSON.parse(r.body),id:r.id,rev:r.rev}))})
   }
   if(m==='PUT'&&p==='/api/life'){
    limit('life'+uid,60)

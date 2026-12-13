@@ -154,3 +154,10 @@ nav button[data-act=book]{background:var(--green);color:white}
 .dark .danger{background:#543932;color:#ffdcce}
 .dark .trend{color:#abe28a}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+.install{display:flex;align-items:center;gap:16px;margin:16px 0}
+.install img{border-radius:16px}
+.install h3{margin:0}
+@media(display-mode:standalone){
+ [data-act="install"]{display:none}
+ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+}
