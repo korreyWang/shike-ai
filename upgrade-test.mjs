@@ -19,7 +19,7 @@ const stub=`globalThis.fetch=async(url,opts)=>{
 }`
 let server,origin,cookie=''
 async function boot(){
- server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(stub),'server.mjs'],{env:{...process.env,PORT:'0',NODE_ENV:'development',HOST:'127.0.0.1',BREVO_API_KEY:'',SHIKE_SQLITE:'1',DATA_DIR:dir,INVITE_CODE:'',DATABASE_URL:'',DEEPSEEK_API_KEY:'local-fixture',AI_SITE_LIMIT:'500'}})
+ server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(stub),'server.mjs'],{env:{...process.env,PORT:'0',NODE_ENV:'development',HOST:'127.0.0.1',TENCENTCLOUD_SECRET_KEY:'',SHIKE_SQLITE:'1',DATA_DIR:dir,INVITE_CODE:'',DATABASE_URL:'',DEEPSEEK_API_KEY:'local-fixture',AI_SITE_LIMIT:'500'}})
  server.stderr.pipe(process.stderr)
  origin='http://127.0.0.1:'+String((await once(server.stdout,'data'))[0]).trim().split(' ')[1]
 }

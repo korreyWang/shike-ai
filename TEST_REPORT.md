@@ -14,3 +14,7 @@ Node 24.24.0 下运行 npm test，含 test.mjs、ai-test.mjs、diary-test.mjs、
 ## 5.4
 
 npm test 新增 mobile-test.mjs。使用临时 SQLite 旧表、模拟 Brevo HTTP 响应及模拟 Service Worker 缓存。覆盖无邮件配置拒绝注册、验证码用途隔离、5 次失败、重放、错误密码、重置后旧会话与原密码失效、老账号绑定与邮箱登录、发信失败、应用清单、PNG 尺寸、离线首页及 API 缓存排除。未发送真实邮件，未实测原生手机安装。未启用生产密钥前不代表实际投递通过。
+
+## 腾讯云 SES 迁移
+
+Node 24.24.0 下 npm test 通过。mobile-test.mjs 用本地替身核验 TC3 签名、模板变量、触发类型、单一收件人、HTTP 200 错误体及缺少 MessageId 的拒绝处理，并验证累计请求上限以及注册、绑定、重置、验证码重放、会话撤销。upgrade-test.mjs 验证缺密钥时拒绝新注册与发信。未使用腾讯云真实凭据，未验证域名、模板审核或真实投递。

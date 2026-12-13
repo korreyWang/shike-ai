@@ -41,6 +41,14 @@ node server.mjs
 
 公开版首次访问账号接口时自动添加 users.verified_email 及唯一索引，不自动信任旧用户名。旧用户继续用原账号密码，在「我的」用原密码和验证码绑定本人邮箱。未绑定且忘记密码的旧账号无法用此功能恢复。
 
-在 Brevo 验证发件人并创建 API 密钥，在 Render 服务 Environment 添加 MAIL_FROM（仅已验证的邮箱地址）和 BREVO_API_KEY（服务端密钥），保存并重新部署。仅在两项已填且发件地址格式正确时开放验证码入口。GET /api/status 的 mailReady 不证明邮件能送达。请实测本人邮箱注册和找回，检查垃圾邮件。无配置时注册、绑定和找回暂停，原用户登录和访客可用。
+食刻的验证码邮件已切换至腾讯云 SES，配置步骤见下文。
 
 验证码分用途，6 位、10 分钟、最多试 5 次、仅可用一次。同一邮箱每分钟 1 封，站点每分钟 20 封，每个进程按北京时间每天最多 200 次请求。仅适用于单实例，内存验证码及限额在服务重启后清空。多实例前需共享存储。生产环境必须使用 HTTPS 和 NODE_ENV=production。账号数据库的到期时间不变。
+
+## 腾讯云邮件推送 SES
+
+1. 登录 https://console.cloud.tencent.com/ses ，在邮件配置中添加有 DNS 管理权的发信域名，建议专用子域名，按控制台要求配置解析并完成验证。不能用 Render 分配的网址或公共邮箱域名代替。创建发信地址，名称可设为食刻 AI。
+2. 创建触发类验证码模板。上传仓库 email/shike-otp.html，保留 {{code}} 和 {{purpose}}。用于新账号注册、原账号绑定邮箱和找回密码。审核通过后记下模板数字 ID。
+3. 创建只授权 ses:SendEmail 的 CAM 子用户访问密钥。在 Render 服务的 Environment 配置 TENCENTCLOUD_SECRET_ID、TENCENTCLOUD_SECRET_KEY、MAIL_FROM（纯发信邮箱）、SES_TEMPLATE_ID（数字）。SES_REGION 默认 ap-guangzhou，香港资源指定 ap-hongkong。不要把密钥放进代码、截图或聊天。
+4. 查看腾讯云剩余额度，再设置 MAIL_TOTAL_LIMIT（本站当前数据库的累计发送请求上限，默认及最大 900，设 0 停用）。如果腾讯云账户有其他用途，先给其他用途预留额度。累计数存在 mail_usage，发起调用前扣减，失败也计数，进程重启保留。换库后会重新计数，不能代替腾讯云账单和额度监控。
+5. 保存并重新部署。/api/status 中 mailReady 仅表示配置格式完整。先用本人邮箱注册并核对收件，再测试找回密码或绑定旧账号。失败可在 Render 日志看 SES 错误类别，在腾讯云查看投递状态。不要公开验证码、收件人信息或密钥。

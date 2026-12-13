@@ -20,6 +20,7 @@ const schema=`CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY,name TEXT U
  CREATE TABLE IF NOT EXISTS entries(uid INTEGER,id TEXT,day TEXT,body TEXT,rev INTEGER DEFAULT 1,PRIMARY KEY(uid,id));
  CREATE TABLE IF NOT EXISTS chat_history(uid INTEGER NOT NULL,id TEXT NOT NULL,created BIGINT NOT NULL,question TEXT NOT NULL,mode TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(uid,id));
  CREATE INDEX IF NOT EXISTS chat_recent ON chat_history(uid,created DESC,id DESC);
+ CREATE TABLE IF NOT EXISTS mail_usage(id INTEGER PRIMARY KEY,n INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS ai_usage(day TEXT,owner INTEGER,n INTEGER NOT NULL,PRIMARY KEY(day,owner));\n CREATE INDEX IF NOT EXISTS history ON entries(uid,day);`
 const emailIndex='CREATE UNIQUE INDEX IF NOT EXISTS user_verified_email ON users(verified_email)'
 if(!cloud&&(local||env.NODE_ENV==='test')){
@@ -255,7 +256,51 @@ function emailAddress(value){
  return parts.length===2&&localPart.length<=64&&/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i.test(localPart)&&
  domain.includes('.')&&domain.split('.').every(s=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(s))&&/\.[a-z]{2,63}$/i.test(domain)
 }
-const mailReady=!!env.BREVO_API_KEY?.trim()&&emailAddress(env.MAIL_FROM||'')
+const mail={
+ id:env.TENCENTCLOUD_SECRET_ID?.trim(),
+ key:env.TENCENTCLOUD_SECRET_KEY?.trim(),
+ region:env.SES_REGION?.trim()||'ap-guangzhou',
+ from:env.MAIL_FROM?.trim()||'',
+ template:Number(env.SES_TEMPLATE_ID),
+ cap:Math.min(900,Number(env.MAIL_TOTAL_LIMIT??900))
+}
+const mailReady=env.NODE_ENV!=='test'&&!!mail.id&&!!mail.key&&emailAddress(mail.from)&&
+ ['ap-guangzhou','ap-hongkong'].includes(mail.region)&&Number.isSafeInteger(mail.template)&&mail.template>0&&
+ Number.isSafeInteger(mail.cap)&&mail.cap>0
+// Claim budget before contacting SES. A timeout may still have delivered the message.
+async function reserveEmail(){
+ const q=`INSERT INTO mail_usage(id,n) VALUES(1,1)
+ ON CONFLICT(id) DO UPDATE SET n=mail_usage.n+1 WHERE mail_usage.n<? RETURNING n`
+ if(!await sql(q).get(mail.cap))fail(429,'站点邮件累计额度已用完，请联系管理员')
+}
+async function sendCodeEmail(email,purpose,code){
+ const host='ses.tencentcloudapi.com',type='application/json; charset=utf-8'
+ const body=JSON.stringify({
+  FromEmailAddress:mail.from,Destination:[email],TriggerType:1,
+  Subject:'食刻 AI · '+purposes[purpose]+'验证码',
+  Template:{TemplateID:mail.template,TemplateData:JSON.stringify({purpose:purposes[purpose],code})}
+ })
+ const now=Math.floor(Date.now()/1000),date=new Date(now*1000).toISOString().slice(0,10)
+ const signed='content-type;host;x-tc-action'
+ const canonical=['POST','/','','content-type:'+type,'host:'+host,'x-tc-action:sendemail','',signed,digest(body)].join('\n')
+ const scope=date+'/ses/tc3_request'
+ const hmac=(key,value)=>createHmac('sha256',key).update(value).digest()
+ const key=hmac(hmac(hmac('TC3'+mail.key,date),'ses'),'tc3_request')
+ const signature=hmac(key,['TC3-HMAC-SHA256',now,scope,digest(canonical)].join('\n')).toString('hex')
+ const response=await fetch('https://'+host+'/',{
+  method:'POST',body,redirect:'error',signal:AbortSignal.timeout(12000),
+  headers:{'Content-Type':type,'X-TC-Action':'SendEmail','X-TC-Version':'2020-10-02',
+   'X-TC-Timestamp':String(now),'X-TC-Region':mail.region,
+   Authorization:'TC3-HMAC-SHA256 Credential='+mail.id+'/'+scope+', SignedHeaders='+signed+', Signature='+signature}
+ })
+ const result=(await response.json())?.Response
+ if(!response.ok||result?.Error||typeof result?.MessageId!=='string'||!result.MessageId.trim()){
+  // Keep recipients, codes, secrets and raw API responses out of logs.
+  const reason=result?.Error?.Code
+  console.warn('SES rejected',response.status,/^[A-Za-z0-9.]{1,80}$/.test(reason||'')?reason:'InvalidResponse')
+  throw Error()
+ }
+}
 const challenges=new Map(),secret=token()
 const purposes={register:'注册新账号',reset:'重置密码',bind:'绑定邮箱'}
 function requireMail(){
@@ -296,12 +341,9 @@ async function issue(email,purpose,uid=0){
   r.account=account.id
  }
  if(purpose==='register'&&await sql('SELECT id FROM users WHERE verified_email=? OR lower(name)=?').get(email,email))return
+ await reserveEmail()
  try{
-  const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
-   headers:{'api-key':env.BREVO_API_KEY,'Content-Type':'application/json'},
-   body:JSON.stringify({sender:{name:'食刻 AI',email:env.MAIL_FROM},to:[{email}],subject:'食刻 AI · '+purposes[purpose],
-    textContent:'你正在'+purposes[purpose]+'，验证码为 '+code+'，10 分钟内有效，仅可使用一次。请勿将验证码告知他人。若非本人操作，请忽略。'})})
-  if(!response.ok||!(await response.json()).messageId)throw Error()
+  await sendCodeEmail(email,purpose,code)
   r.sent=true
  }catch{fail(502,'邮件服务发送失败，请稍后重试或联系站点管理员')}
 }
