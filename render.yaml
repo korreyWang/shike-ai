@@ -10,7 +10,7 @@ services:
     healthCheckPath: /health
     autoDeployTrigger: 'off'
     domains:
-      - shikeaipro.cn
+      - www.shikeaipro.cn
     envVars:
       - key: NODE_ENV
         value: production
